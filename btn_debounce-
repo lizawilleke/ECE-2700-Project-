@@ -1,0 +1,60 @@
+library IEEE;
+use IEEE.STD_LOGIC_1164.ALL;
+
+entity btn_debounce is
+    generic (
+        DEBOUNCE_CYCLES : positive := 2_000_000
+    );
+    port (
+        clk     : in  std_logic;
+        resetn  : in  std_logic;
+        btn_in  : in  std_logic;
+        btn_out : out std_logic
+    );
+end btn_debounce;
+
+architecture rtl of btn_debounce is
+
+    signal btn_meta   : std_logic := '0';
+    signal btn_sync   : std_logic := '0';
+    signal btn_stable : std_logic := '0';
+
+    signal count_reg :
+        natural range 0 to DEBOUNCE_CYCLES-1 := 0;
+
+begin
+
+    process(clk)
+    begin
+        if rising_edge(clk) then
+
+            if resetn = '0' then
+                btn_meta <= '0';
+                btn_sync <= '0';
+                btn_stable <= '0';
+                count_reg <= 0;
+
+            else
+                -- Two-stage synchronization
+                btn_meta <= btn_in;
+                btn_sync <= btn_meta;
+
+                -- Debounce logic
+                if btn_sync = btn_stable then
+                    count_reg <= 0;
+
+                elsif count_reg = DEBOUNCE_CYCLES-1 then
+                    btn_stable <= btn_sync;
+                    count_reg <= 0;
+
+                else
+                    count_reg <= count_reg + 1;
+                end if;
+
+            end if;
+        end if;
+    end process;
+
+    btn_out <= btn_stable;
+
+end rtl;

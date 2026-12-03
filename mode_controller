@@ -1,0 +1,39 @@
+
+library IEEE;
+use IEEE.STD_LOGIC_1164.ALL;
+
+entity mode_controller is
+    port (
+        clk        : in  std_logic;
+        resetn     : in  std_logic;
+        sw_night   : in  std_logic;
+        night_mode : out std_logic
+    );
+end mode_controller;
+
+architecture rtl of mode_controller is
+
+    signal sw_meta : std_logic := '0';
+    signal sw_sync : std_logic := '0';
+
+begin
+
+    process(clk)
+    begin
+        if rising_edge(clk) then
+
+            if resetn = '0' then
+                sw_meta <= '0';
+                sw_sync <= '0';
+
+            else
+                sw_meta <= sw_night;
+                sw_sync <= sw_meta;
+            end if;
+
+        end if;
+    end process;
+
+    night_mode <= sw_sync;
+
+end rtl;

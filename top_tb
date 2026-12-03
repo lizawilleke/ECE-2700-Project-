@@ -1,0 +1,442 @@
+
+library IEEE;
+use IEEE.STD_LOGIC_1164.ALL;
+use IEEE.NUMERIC_STD.ALL;
+
+entity top_tb is
+end top_tb;
+
+
+architecture sim of top_tb is
+
+    constant CLK_PERIOD : time := 10 ns;
+
+    signal clk      : std_logic := '0';
+    signal resetn   : std_logic := '0';
+    signal sw_night : std_logic := '0';
+    signal ped_btn  : std_logic := '0';
+
+    -- North/South traffic lights
+    signal ns_red    : std_logic;
+    signal ns_yellow : std_logic;
+    signal ns_green  : std_logic;
+
+    -- East/West traffic lights
+    signal ew_red    : std_logic;
+    signal ew_yellow : std_logic;
+    signal ew_green  : std_logic;
+
+    -- Pedestrian signals
+    signal ped_walk      : std_logic;
+    signal ped_dont_walk : std_logic;
+
+    signal ped_countdown :
+        unsigned(5 downto 0);
+
+    -- Seven-segment display
+    signal seg : std_logic_vector(6 downto 0);
+    signal an  : std_logic_vector(7 downto 0);
+    signal dp  : std_logic;
+
+    signal finished : boolean := false;
+
+    signal saw_ones : boolean := false;
+    signal saw_tens : boolean := false;
+
+begin
+ 
+    -- CLOCK GENERATOR
+   
+    clk <= not clk after CLK_PERIOD / 2
+           when not finished else '0';
+
+
+    -- DUT: COMPLETE TRAFFIC CONTROLLER
+   
+
+    dut : entity work.top
+
+        generic map (
+            CLK_FREQ            => 10,
+            DISPLAY_SCAN_CYCLES => 2,
+            DEBOUNCE_CYCLES     => 3,
+
+            GREEN_TIME_SEC      => 10,
+            YELLOW_TIME_SEC     => 5,
+            ALL_RED_TIME_SEC    => 10,
+            PED_WALK_TIME_SEC   => 10,
+            PED_CLEAR_TIME_SEC  => 3
+        )
+
+        port map (
+            clk      => clk,
+            resetn   => resetn,
+            sw_night => sw_night,
+            ped_btn  => ped_btn,
+
+            ns_red    => ns_red,
+            ns_yellow => ns_yellow,
+            ns_green  => ns_green,
+
+            ew_red    => ew_red,
+            ew_yellow => ew_yellow,
+            ew_green  => ew_green,
+
+            ped_walk      => ped_walk,
+            ped_dont_walk => ped_dont_walk,
+
+            ped_countdown => ped_countdown,
+
+            seg => seg,
+            an  => an,
+            dp  => dp
+        );
+
+
+    -- CONTINUOUS SAFETY CHECKS
+  
+    monitor : process(clk)
+    begin
+
+        if rising_edge(clk) and resetn = '1' then
+
+            -- Both directions cannot be green
+            assert not (
+                ns_green = '1' and ew_green = '1'
+            )
+            report "FAIL: Both directions GREEN"
+            severity failure;
+
+            -- No conflicting North/South lights
+            assert not (
+                ns_red = '1' and
+                (ns_yellow = '1' or ns_green = '1')
+            )
+            report "FAIL: NS conflicting lights"
+            severity failure;
+
+            -- No conflicting East/West lights
+            assert not (
+                ew_red = '1' and
+                (ew_yellow = '1' or ew_green = '1')
+            )
+            report "FAIL: EW conflicting lights"
+            severity failure;
+
+            -- WALK requires ALL RED
+            assert not (
+                ped_walk = '1' and
+                (ns_red /= '1' or ew_red /= '1')
+            )
+            report "FAIL: WALK without ALL RED"
+            severity failure;
+
+            -- WALK and DON'T WALK complementary
+            assert ped_walk /= ped_dont_walk
+            report "FAIL: Pedestrian signal conflict"
+            severity failure;
+
+
+            -- SEVEN-SEGMENT DISPLAY CHECKS
+  
+
+            assert dp = '1'
+            report "FAIL: Decimal point active"
+            severity failure;
+
+            if ped_walk = '0' then
+
+                assert an = "11111111" and
+                       seg = "1111111"
+
+                report "FAIL: Display not blank"
+                severity failure;
+
+            else
+
+                assert (
+                    an = "11111110" or
+                    an = "11111101"
+                )
+                report "FAIL: Incorrect digit enable"
+                severity failure;
+
+            end if;
+
+        end if;
+
+    end process;
+
+
+    -- TRACK SEVEN-SEGMENT SCANNING
+
+
+    display_monitor : process(clk)
+    begin
+
+        if rising_edge(clk) and
+           resetn = '1' and
+           ped_walk = '1' then
+
+            if an = "11111110" then
+                saw_ones <= true;
+            end if;
+
+            if an = "11111101" then
+                saw_tens <= true;
+            end if;
+
+        end if;
+
+    end process;
+
+
+    -------------------------------------------
+    -- COMPLETE SYSTEM TESTS
+    -------------------------------------------
+
+    stimulus : process
+    begin
+
+
+        -- RESET
+
+        wait for 40 ns;
+        resetn <= '1';
+
+
+        -- TEST 1: DAYTIME SEQUENCE
+    
+
+        report "TEST 1: Daytime sequence";
+
+        wait until ns_green = '1' for 2 us;
+
+        assert ns_green = '1'
+        report "FAIL: NS green"
+        severity failure;
+
+        wait until ns_yellow = '1' for 2 us;
+
+        assert ns_yellow = '1'
+        report "FAIL: NS yellow"
+        severity failure;
+
+        wait until ew_green = '1' for 3 us;
+
+        assert ew_green = '1'
+        report "FAIL: EW green"
+        severity failure;
+
+        wait until ew_yellow = '1' for 2 us;
+
+        assert ew_yellow = '1'
+        report "FAIL: EW yellow"
+        severity failure;
+
+        report "PASS 1";
+
+
+        -- TEST 2: PEDESTRIAN AFTER NS
+   
+
+        report "TEST 2: Pedestrian resumes EW";
+
+        wait until ns_green = '1' for 4 us;
+
+        assert ns_green = '1'
+        report "FAIL: NS green missing"
+        severity failure;
+
+        ped_btn <= '1';
+        wait for 100 ns;
+        ped_btn <= '0';
+
+        wait until ped_walk = '1' for 5 us;
+
+        assert ped_walk = '1' and
+               ns_red = '1' and
+               ew_red = '1'
+        report "FAIL: Pedestrian WALK unsafe"
+        severity failure;
+
+        assert ped_countdown <= to_unsigned(10, 6)
+        report "FAIL: Countdown invalid"
+        severity failure;
+
+        wait until ped_walk = '0' for 3 us;
+
+        assert ped_dont_walk = '1'
+        report "FAIL: DON'T WALK missing"
+        severity failure;
+
+        wait until ew_green = '1' for 3 us;
+
+        assert ew_green = '1'
+        report "FAIL: EW did not resume"
+        severity failure;
+
+        report "PASS 2";
+
+
+     
+        -- TEST 3: PEDESTRIAN AFTER EW
+ 
+
+        report "TEST 3: Pedestrian resumes NS";
+
+        ped_btn <= '1';
+        wait for 100 ns;
+        ped_btn <= '0';
+
+        wait until ped_walk = '1' for 5 us;
+
+        assert ped_walk = '1'
+        report "FAIL: Second WALK missing"
+        severity failure;
+
+        wait until ped_walk = '0' for 3 us;
+
+        wait until ns_green = '1' for 3 us;
+
+        assert ns_green = '1'
+        report "FAIL: NS did not resume"
+        severity failure;
+
+        report "PASS 3";
+
+
+        -- TEST 4: UPDATED NIGHTTIME MODE
+ 
+
+        report "TEST 4: Flashing NS RED and EW YELLOW";
+
+        -- Activate nighttime mode
+        sw_night <= '1';
+
+        -- Wait until nighttime flashing is ON
+        -- EW yellow is only active in S_NIGHT
+        wait until ew_yellow = '1' for 6 us;
+
+        assert ew_yellow = '1' and
+               ns_red = '1' and
+               ns_yellow = '0' and
+               ns_green = '0' and
+               ew_red = '0' and
+               ew_green = '0'
+        report "FAIL: Incorrect nighttime ON phase"
+        severity failure;
+
+        report "Nighttime ON phase verified";
+
+        -- Wait for both flashing lights to go OFF
+        wait until ew_yellow = '0' for 300 ns;
+
+        assert ew_yellow = '0' and
+               ns_red = '0' and
+               ns_yellow = '0' and
+               ns_green = '0' and
+               ew_red = '0' and
+               ew_green = '0'
+        report "FAIL: Incorrect nighttime OFF phase"
+        severity failure;
+
+        report "Nighttime OFF phase verified";
+
+        -- Confirm flashing repeats
+        wait until ew_yellow = '1' for 300 ns;
+
+        assert ew_yellow = '1' and
+               ns_red = '1' and
+               ew_red = '0' and
+               ns_yellow = '0'
+        report "FAIL: Nighttime flash did not repeat"
+        severity failure;
+
+        report "PASS 4";
+
+
+        -- TEST 5: NIGHT PEDESTRIAN REQUEST
+ 
+
+        report "TEST 5: Night pedestrian";
+
+        ped_btn <= '1';
+        wait for 100 ns;
+        ped_btn <= '0';
+
+        wait until ped_walk = '1' for 5 us;
+
+        assert ped_walk = '1' and
+               ns_red = '1' and
+               ew_red = '1' and
+               ns_yellow = '0' and
+               ew_yellow = '0'
+        report "FAIL: Night pedestrian unsafe"
+        severity failure;
+
+        -- Wait for WALK to finish
+        wait until ped_walk = '0' for 3 us;
+
+        assert ped_dont_walk = '1'
+        report "FAIL: Night DON'T WALK missing"
+        severity failure;
+
+        -- Confirm correct nighttime mode resumes
+        wait until ew_yellow = '1' for 3 us;
+
+        assert ew_yellow = '1' and
+               ns_red = '1' and
+               ew_red = '0' and
+               ns_green = '0' and
+               ew_green = '0'
+        report "FAIL: Night flashing did not resume"
+        severity failure;
+
+        report "PASS 5";
+
+
+        -- TEST 6: RETURN TO DAYTIME
+     
+
+        report "TEST 6: Return to daytime";
+
+        sw_night <= '0';
+
+        wait until ns_green = '1' for 4 us;
+
+        assert ns_green = '1'
+        report "FAIL: Daytime restart"
+        severity failure;
+
+        report "PASS 6";
+
+
+    
+        -- CHECK SEVEN-SEGMENT SCANNING
+      
+        assert saw_ones and saw_tens
+        report "FAIL: Both display digits not scanned"
+        severity failure;
+
+
+  
+        -- ALL TESTS COMPLETE
+   
+
+        report "ALL TOP-LEVEL TESTS PASSED"
+        severity note;
+
+        report "NIGHTTIME RED/YELLOW FLASH TESTS PASSED"
+        severity note;
+
+        report "7-SEGMENT DISPLAY CHECKS PASSED"
+        severity note;
+
+        finished <= true;
+
+        wait;
+
+    end process;
+
+end sim;

@@ -1,0 +1,67 @@
+library IEEE;
+use IEEE.STD_LOGIC_1164.ALL;
+use IEEE.NUMERIC_STD.ALL;
+
+entity ped_controller is
+    port (
+        clk               : in  std_logic;
+        resetn            : in  std_logic;
+        ped_btn           : in  std_logic;
+        night_mode        : in  std_logic;
+        ped_active        : in  std_logic;
+        ped_request_clear : in  std_logic;
+
+        seconds_remaining : in unsigned(5 downto 0);
+
+        ped_request       : out std_logic;
+        ped_walk          : out std_logic;
+        ped_dont_walk     : out std_logic;
+        ped_countdown     : out unsigned(5 downto 0)
+    );
+end ped_controller;
+
+architecture rtl of ped_controller is
+
+    signal request_reg : std_logic := '0';
+    signal btn_previous : std_logic := '0';
+
+begin
+
+    -- Store pedestrian button requests
+    process(clk)
+    begin
+        if rising_edge(clk) then
+
+            if resetn = '0' then
+                request_reg <= '0';
+                btn_previous <= '0';
+
+            else
+                btn_previous <= ped_btn;
+
+                -- Clear when FSM accepts request
+                if ped_request_clear = '1' then
+                    request_reg <= '0';
+
+                -- Detect rising edge of button
+                elsif ped_btn = '1' and
+                      btn_previous = '0' then
+
+                    request_reg <= '1';
+                end if;
+            end if;
+        end if;
+    end process;
+
+    ped_request <= request_reg;
+
+    -- Pedestrian indicators
+    ped_walk <= ped_active;
+    ped_dont_walk <= not ped_active;
+
+    -- Countdown displayed during WALK
+    ped_countdown <= seconds_remaining
+                     when ped_active = '1'
+                     else (others => '0');
+
+end rtl;

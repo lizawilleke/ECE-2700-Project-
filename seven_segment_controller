@@ -1,0 +1,126 @@
+library IEEE;
+use IEEE.STD_LOGIC_1164.ALL;
+use IEEE.NUMERIC_STD.ALL;
+
+entity seven_segment_controller is
+    generic (
+        SCAN_CYCLES : positive := 100_000
+    );
+    port (
+        clk            : in  std_logic;
+        resetn         : in  std_logic;
+        display_enable : in  std_logic;
+        number         : in  unsigned(5 downto 0);
+
+        seg : out std_logic_vector(6 downto 0);
+        an  : out std_logic_vector(7 downto 0);
+        dp  : out std_logic
+    );
+end seven_segment_controller;
+
+architecture rtl of seven_segment_controller is
+
+    signal scan_count :
+        natural range 0 to SCAN_CYCLES-1 := 0;
+
+    signal digit_sel : std_logic := '0';
+
+    signal digit_value :
+        natural range 0 to 9 := 0;
+
+    -- Active-low segment decoder
+    -- seg(0) = a, seg(6) = g
+    function encode_digit(d : natural)
+        return std_logic_vector is
+    begin
+        case d is
+            when 0 => return "1000000";
+            when 1 => return "1111001";
+            when 2 => return "0100100";
+            when 3 => return "0110000";
+            when 4 => return "0011001";
+            when 5 => return "0010010";
+            when 6 => return "0000010";
+            when 7 => return "1111000";
+            when 8 => return "0000000";
+            when 9 => return "0010000";
+            when others => return "1111111";
+        end case;
+    end function;
+
+begin
+
+ 
+    -- DIGIT SCANNING
+
+
+    process(clk)
+    begin
+        if rising_edge(clk) then
+            if resetn = '0' then
+
+                scan_count <= 0;
+                digit_sel <= '0';
+
+            elsif scan_count = SCAN_CYCLES-1 then
+
+                scan_count <= 0;
+                digit_sel <= not digit_sel;
+
+            else
+
+                scan_count <= scan_count + 1;
+
+            end if;
+        end if;
+    end process;
+
+    -- CONVERT BINARY TO DECIMAL DIGITS
+   
+
+    process(number, digit_sel)
+        variable decimal_value : natural range 0 to 63;
+    begin
+
+        decimal_value := to_integer(number);
+
+        if digit_sel = '0' then
+            -- Ones digit
+            digit_value <= decimal_value mod 10;
+        else
+            -- Tens digit
+            digit_value <= decimal_value / 10;
+        end if;
+
+    end process;
+
+    -- DISPLAY OUTPUTS
+  
+
+    process(display_enable, resetn,
+            digit_sel, digit_value)
+    begin
+
+        -- Defaults: everything off
+        seg <= (others => '1');
+        an  <= (others => '1');
+        dp  <= '1';
+
+        if resetn = '1' and
+           display_enable = '1' then
+
+            seg <= encode_digit(digit_value);
+
+            if digit_sel = '0' then
+                -- Rightmost digit (ones)
+                an(0) <= '0';
+            else
+                -- Second digit (tens)
+                an(1) <= '0';
+            end if;
+
+        end if;
+
+    end process;
+
+end rtl;

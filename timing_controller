@@ -1,0 +1,127 @@
+
+library IEEE;
+use IEEE.STD_LOGIC_1164.ALL;
+use IEEE.NUMERIC_STD.ALL;
+
+entity timing_controller is
+    generic (
+        CLK_FREQ      : positive := 100_000_000;
+        DURATION_BITS : positive := 8;
+        FLASH_FREQ_HZ : positive := 1
+    );
+    port (
+        clk               : in  std_logic;
+        resetn            : in  std_logic;
+        timer_start       : in  std_logic;
+        timer_duration    : in  unsigned(DURATION_BITS-1 downto 0);
+        timer_done        : out std_logic;
+        seconds_remaining : out unsigned(DURATION_BITS-1 downto 0);
+        flash_enable      : out std_logic
+    );
+end timing_controller;
+
+architecture rtl of timing_controller is
+
+    constant HALF_PERIOD_CYCLES : positive :=
+        CLK_FREQ / (2 * FLASH_FREQ_HZ);
+
+    signal tick_count : natural range 0 to CLK_FREQ-1 := 0;
+
+    signal remaining :
+        unsigned(DURATION_BITS-1 downto 0) := (others => '0');
+
+    signal done_reg : std_logic := '0';
+
+    signal flash_count :
+        natural range 0 to HALF_PERIOD_CYCLES-1 := 0;
+
+    signal flash_reg : std_logic := '0';
+    signal running : std_logic := '0';
+
+begin
+
+    assert CLK_FREQ >= 2 * FLASH_FREQ_HZ
+        report "CLK_FREQ must be at least twice FLASH_FREQ_HZ"
+        severity failure;
+
+    -- Countdown datapath
+    process(clk)
+    begin
+        if rising_edge(clk) then
+
+            if resetn = '0' then
+                tick_count <= 0;
+                remaining <= (others => '0');
+                running <= '0';
+                done_reg <= '0';
+
+            else
+                done_reg <= '0';
+
+                -- New timer request has highest priority
+                if timer_start = '1' then
+
+                    tick_count <= 0;
+                    remaining <= timer_duration;
+
+                    if timer_duration =
+                        to_unsigned(0, DURATION_BITS) then
+
+                        running <= '0';
+                        done_reg <= '1';
+
+                    else
+                        running <= '1';
+                    end if;
+
+                elsif running = '1' then
+
+                    if tick_count = CLK_FREQ-1 then
+
+                        tick_count <= 0;
+
+                        if remaining =
+                            to_unsigned(1, DURATION_BITS) then
+
+                            remaining <= (others => '0');
+                            running <= '0';
+                            done_reg <= '1';
+
+                        else
+                            remaining <= remaining - 1;
+                        end if;
+
+                    else
+                        tick_count <= tick_count + 1;
+                    end if;
+                end if;
+            end if;
+        end if;
+    end process;
+
+    -- Nighttime flashing generator
+    process(clk)
+    begin
+        if rising_edge(clk) then
+
+            if resetn = '0' then
+                flash_count <= 0;
+                flash_reg <= '0';
+
+            elsif flash_count = HALF_PERIOD_CYCLES-1 then
+
+                flash_count <= 0;
+                flash_reg <= not flash_reg;
+
+            else
+                flash_count <= flash_count + 1;
+            end if;
+
+        end if;
+    end process;
+
+    timer_done <= done_reg;
+    seconds_remaining <= remaining;
+    flash_enable <= flash_reg;
+
+end rtl;

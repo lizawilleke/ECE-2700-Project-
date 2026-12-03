@@ -1,0 +1,252 @@
+library IEEE;
+use IEEE.STD_LOGIC_1164.ALL;
+use IEEE.NUMERIC_STD.ALL;
+
+entity top is
+    generic (
+        CLK_FREQ            : positive := 100_000_000;
+        DISPLAY_SCAN_CYCLES : positive := 100_000;
+        DEBOUNCE_CYCLES     : positive := 2_000_000;
+
+        GREEN_TIME_SEC      : positive := 10;
+        YELLOW_TIME_SEC     : positive := 5;
+        ALL_RED_TIME_SEC    : positive := 10;
+        PED_WALK_TIME_SEC   : positive := 10;
+        PED_CLEAR_TIME_SEC  : positive := 3
+    );
+
+    port (
+        -- FPGA inputs
+        clk      : in std_logic;
+        resetn   : in std_logic;
+        sw_night : in std_logic;
+        ped_btn  : in std_logic;
+
+        -- North/South traffic lights
+        ns_red    : out std_logic;
+        ns_yellow : out std_logic;
+        ns_green  : out std_logic;
+
+        -- East/West traffic lights
+        ew_red    : out std_logic;
+        ew_yellow : out std_logic;
+        ew_green  : out std_logic;
+
+        -- Pedestrian outputs
+        ped_walk      : out std_logic;
+        ped_dont_walk : out std_logic;
+
+        ped_countdown :
+            out unsigned(5 downto 0);
+
+        -- Seven-segment display outputs
+        seg : out std_logic_vector(6 downto 0);
+        an  : out std_logic_vector(7 downto 0);
+        dp  : out std_logic
+    );
+end top;
+
+
+architecture structural of top is
+
+
+    -- INTERNAL MODE SIGNALS
+   
+
+    signal night_mode : std_logic;
+    signal btn_clean  : std_logic;
+
+
+    -- PEDESTRIAN SIGNALS
+    
+
+    signal ped_request       : std_logic;
+    signal ped_active        : std_logic;
+    signal ped_request_clear : std_logic;
+
+    signal ped_walk_internal : std_logic;
+
+    signal ped_countdown_internal :
+        unsigned(5 downto 0);
+
+
+    -- TIMER SIGNALS
+  
+
+    signal timer_start  : std_logic;
+    signal timer_done   : std_logic;
+    signal flash_enable : std_logic;
+
+    signal duration_16 : unsigned(15 downto 0);
+    signal duration_8  : unsigned(7 downto 0);
+
+    signal remaining_8 : unsigned(7 downto 0);
+    signal remaining_6 : unsigned(5 downto 0);
+
+begin
+
+    
+    -- TIMER WIDTH CHECK
+
+    assert GREEN_TIME_SEC <= 255 and
+           YELLOW_TIME_SEC <= 255 and
+           ALL_RED_TIME_SEC <= 255 and
+           PED_WALK_TIME_SEC <= 63 and
+           PED_CLEAR_TIME_SEC <= 255
+
+        report "Timer duration exceeds bus width"
+        severity failure;
+
+   
+    -- WIDTH CONVERSIONS
+    
+
+    duration_8 <= resize(duration_16, 8);
+    remaining_6 <= resize(remaining_8, 6);
+
+ 
+    -- PEDESTRIAN OUTPUT CONNECTIONS
+   
+
+    ped_walk <= ped_walk_internal;
+
+    ped_countdown <= ped_countdown_internal;
+
+ 
+    -- MODE CONTROLLER (JUSTIN)
+  
+
+    mode_inst : entity work.mode_controller
+        port map (
+            clk        => clk,
+            resetn     => resetn,
+            sw_night   => sw_night,
+            night_mode => night_mode
+        );
+
+ 
+    -- TIMING CONTROLLER (JUSTIN)
+   
+
+    timer_inst : entity work.timing_controller
+        generic map (
+            CLK_FREQ      => CLK_FREQ,
+            DURATION_BITS => 8,
+            FLASH_FREQ_HZ => 1
+        )
+        port map (
+            clk               => clk,
+            resetn            => resetn,
+
+            timer_start       => timer_start,
+            timer_duration    => duration_8,
+            timer_done        => timer_done,
+
+            seconds_remaining => remaining_8,
+            flash_enable      => flash_enable
+        );
+
+  
+    -- BUTTON DEBOUNCE (LIZA)
+    
+
+    debounce_inst : entity work.btn_debounce
+        generic map (
+            DEBOUNCE_CYCLES => DEBOUNCE_CYCLES
+        )
+        port map (
+            clk     => clk,
+            resetn  => resetn,
+            btn_in  => ped_btn,
+            btn_out => btn_clean
+        );
+
+   
+    -- PEDESTRIAN CONTROLLER (LIZA)
+ 
+    ped_inst : entity work.ped_controller
+        port map (
+            clk               => clk,
+            resetn            => resetn,
+
+            ped_btn           => btn_clean,
+            night_mode        => night_mode,
+
+            ped_active        => ped_active,
+
+            ped_request_clear => ped_request_clear,
+
+            seconds_remaining => remaining_6,
+
+            ped_request       => ped_request,
+
+            -- Internal signals for 7-segment
+            ped_walk => ped_walk_internal,
+
+            ped_dont_walk => ped_dont_walk,
+
+            ped_countdown =>
+                ped_countdown_internal
+        );
+
+    
+    -- MAIN TRAFFIC FSM (LEDJA)
+    
+
+    fsm_inst : entity work.traffic_fsm
+        generic map (
+            GREEN_TIME_SEC     => GREEN_TIME_SEC,
+            YELLOW_TIME_SEC    => YELLOW_TIME_SEC,
+            ALL_RED_TIME_SEC   => ALL_RED_TIME_SEC,
+            PED_WALK_TIME_SEC  => PED_WALK_TIME_SEC,
+            PED_CLEAR_TIME_SEC => PED_CLEAR_TIME_SEC
+        )
+        port map (
+            clk               => clk,
+            resetn            => resetn,
+
+            night_mode        => night_mode,
+            ped_request       => ped_request,
+
+            timer_done        => timer_done,
+            flash_enable      => flash_enable,
+
+            timer_start       => timer_start,
+            timer_duration    => duration_16,
+
+            ped_active        => ped_active,
+            ped_request_clear => ped_request_clear,
+
+            ns_red            => ns_red,
+            ns_yellow         => ns_yellow,
+            ns_green          => ns_green,
+
+            ew_red            => ew_red,
+            ew_yellow         => ew_yellow,
+            ew_green          => ew_green
+        );
+
+    
+    -- SEVEN-SEGMENT CONTROLLER 
+    
+
+    display_inst :
+        entity work.seven_segment_controller
+        generic map (
+            SCAN_CYCLES => DISPLAY_SCAN_CYCLES
+        )
+        port map (
+            clk            => clk,
+            resetn         => resetn,
+
+            display_enable => ped_walk_internal,
+
+            number => ped_countdown_internal,
+
+            seg => seg,
+            an  => an,
+            dp  => dp
+        );
+
+end structural;
+
